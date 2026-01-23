@@ -20,16 +20,18 @@ postgres:5432
 ## Question 3
 **8,007**
 
+```
 select 
 	sum(1)
 	from green_tripdata
 	where lpep_pickup_datetime >= '2025-11-01' and lpep_pickup_datetime < '2025-12-01'
 	and trip_distance <= 1;
-
+```
 
 ## Question 4
 **2025-11-14**
 
+```
 select 
 	lpep_pickup_datetime
 	from green_tripdata
@@ -37,10 +39,12 @@ select
 	and trip_distance < 100
 	order by trip_distance desc
 	limit 1;
+```
 
 ## Question 5
 **East Harlem North**
 
+```
 select 
 	sum(total_amount) as max_total_amount, 
 	z."Zone"
@@ -50,10 +54,12 @@ where date_trunc('day', gt.lpep_pickup_datetime) = '2025-11-18'
 group by z."Zone"
 order by max_total_amount desc
 limit 1;
+```
 
 ## Question 6
 **Yorkville West**
 
+```
 select 
 zdo."Zone"
 from green_tripdata as gt
@@ -64,6 +70,7 @@ and zpu."Zone" = 'East Harlem North'
 order by tip_amount desc
 limit 1
 ;
+```
 
 ## Question 7
 **terraform init, terraform apply -auto-approve, terraform destroy**
