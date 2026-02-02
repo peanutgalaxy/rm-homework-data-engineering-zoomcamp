@@ -1,0 +1,331 @@
+id: 09_postgres_taxi_scheduled
+namespace: zoomcamp
+description: |
+  Загрузка данных такси в локальную PostgreSQL базу (без GCP).
+  Источник данных: https://github.com/DataTalksClub/nyc-tlc-data/releases  
+
+inputs:
+  - id: taxi
+    type: SELECT
+    displayName: Select taxi type
+    values: [ yellow, green ]
+    defaults: green
+
+variables:
+  staging_table: staging_{{inputs.taxi}}_{{trigger.date | date('yyyy_MM')}}
+  main_table: "{{inputs.taxi}}_tripdata"
+  file: "{{inputs.taxi}}_tripdata_{{trigger.date | date('yyyy-MM')}}.csv"
+
+tasks:
+  - id: set_label
+    type: io.kestra.plugin.core.execution.Labels
+    labels:
+      file: "{{render(vars.file)}}"
+      taxi: "{{inputs.taxi}}"
+
+  - id: extract
+    type: io.kestra.plugin.scripts.shell.Commands
+    outputFiles:
+      - "*.csv"
+    taskRunner:
+      type: io.kestra.plugin.core.runner.Process
+    commands:
+      - wget -qO- https://github.com/DataTalksClub/nyc-tlc-data/releases/download/{{inputs.taxi}}/{{render(vars.file)}}.gz | gunzip > {{render(vars.file)}}
+      - ""
+
+  - id: log_file_size
+    type: io.kestra.plugin.core.log.Log
+    message: "--> File size: {{fileSize(outputs.extract.outputFiles[inputs.taxi ~ '_tripdata_' ~ (trigger.date | date('yyyy-MM')) ~ '.csv']) / 1024 / 1024  }} MiB"
+
+
+  - id: if_yellow_taxi
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{inputs.taxi == 'yellow'}}"
+    then:
+      - id: create_yellow_main_table
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          CREATE TABLE IF NOT EXISTS yellow_tripdata (
+            unique_row_id TEXT PRIMARY KEY,
+            filename TEXT NOT NULL,
+            VendorID TEXT,
+            tpep_pickup_datetime TIMESTAMP,
+            tpep_dropoff_datetime TIMESTAMP,
+            passenger_count INTEGER,
+            trip_distance DOUBLE PRECISION,
+            RatecodeID TEXT,
+            store_and_fwd_flag TEXT,
+            PULocationID TEXT,
+            DOLocationID TEXT,
+            payment_type INTEGER,
+            fare_amount DOUBLE PRECISION,
+            extra DOUBLE PRECISION,
+            mta_tax DOUBLE PRECISION,
+            tip_amount DOUBLE PRECISION,
+            tolls_amount DOUBLE PRECISION,
+            improvement_surcharge DOUBLE PRECISION,
+            total_amount DOUBLE PRECISION,
+            congestion_surcharge DOUBLE PRECISION
+          );
+
+      - id: cleanup_yellow_staging
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          DROP TABLE IF EXISTS {{render(vars.staging_table)}};
+
+      - id: create_staging_yellow
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          CREATE TABLE {{render(vars.staging_table)}} (
+            VendorID TEXT,
+            tpep_pickup_datetime TIMESTAMP,
+            tpep_dropoff_datetime TIMESTAMP,
+            passenger_count INTEGER,
+            trip_distance DOUBLE PRECISION,
+            RatecodeID TEXT,
+            store_and_fwd_flag TEXT,
+            PULocationID TEXT,
+            DOLocationID TEXT,
+            payment_type INTEGER,
+            fare_amount DOUBLE PRECISION,
+            extra DOUBLE PRECISION,
+            mta_tax DOUBLE PRECISION,
+            tip_amount DOUBLE PRECISION,
+            tolls_amount DOUBLE PRECISION,
+            improvement_surcharge DOUBLE PRECISION,
+            total_amount DOUBLE PRECISION,
+            congestion_surcharge DOUBLE PRECISION
+          );
+
+      - id: load_staging_yellow
+        type: io.kestra.plugin.jdbc.postgresql.CopyIn
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        table: "{{render(vars.staging_table)}}"
+        from: "{{outputs.extract.outputFiles[inputs.taxi ~ '_tripdata_' ~ (trigger.date | date('yyyy-MM')) ~ '.csv']}}"
+        header: true
+        delimiter: ","
+        nullString: ""
+
+      - id: merge_yellow
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          INSERT INTO yellow_tripdata (
+            unique_row_id, filename, VendorID, tpep_pickup_datetime, tpep_dropoff_datetime,
+            passenger_count, trip_distance, RatecodeID, store_and_fwd_flag, PULocationID,
+            DOLocationID, payment_type, fare_amount, extra, mta_tax, tip_amount, tolls_amount,
+            improvement_surcharge, total_amount, congestion_surcharge
+          )
+          SELECT
+            md5(
+              COALESCE(VendorID, '') || 
+              COALESCE(tpep_pickup_datetime::TEXT, '') || 
+              COALESCE(tpep_dropoff_datetime::TEXT, '') || 
+              COALESCE(PULocationID, '') || 
+              COALESCE(DOLocationID, '')
+            ) AS unique_row_id,
+            '{{render(vars.file)}}' AS filename,
+            VendorID,
+            tpep_pickup_datetime,
+            tpep_dropoff_datetime,
+            passenger_count,
+            trip_distance,
+            RatecodeID,
+            store_and_fwd_flag,
+            PULocationID,
+            DOLocationID,
+            payment_type,
+            fare_amount,
+            extra,
+            mta_tax,
+            tip_amount,
+            tolls_amount,
+            improvement_surcharge,
+            total_amount,
+            congestion_surcharge
+          FROM {{render(vars.staging_table)}}
+          ON CONFLICT (unique_row_id) DO NOTHING;
+
+  - id: if_green_taxi
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{inputs.taxi == 'green'}}"
+    then:
+      - id: cleanup_green_staging
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          DROP TABLE IF EXISTS {{render(vars.staging_table)}};
+
+      - id: create_green_main_table
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          CREATE TABLE IF NOT EXISTS green_tripdata (
+            unique_row_id TEXT PRIMARY KEY,
+            filename TEXT NOT NULL,
+            VendorID TEXT,
+            lpep_pickup_datetime TIMESTAMP,
+            lpep_dropoff_datetime TIMESTAMP,
+            store_and_fwd_flag TEXT,
+            RatecodeID TEXT,
+            PULocationID TEXT,
+            DOLocationID TEXT,
+            passenger_count INTEGER,
+            trip_distance DOUBLE PRECISION,
+            fare_amount DOUBLE PRECISION,
+            extra DOUBLE PRECISION,
+            mta_tax DOUBLE PRECISION,
+            tip_amount DOUBLE PRECISION,
+            tolls_amount DOUBLE PRECISION,
+            ehail_fee DOUBLE PRECISION,
+            improvement_surcharge DOUBLE PRECISION,
+            total_amount DOUBLE PRECISION,
+            payment_type INTEGER,
+            trip_type TEXT,
+            congestion_surcharge DOUBLE PRECISION
+          );
+
+      - id: create_staging_green
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          CREATE TABLE {{render(vars.staging_table)}} (
+            VendorID TEXT,
+            lpep_pickup_datetime TIMESTAMP,
+            lpep_dropoff_datetime TIMESTAMP,
+            store_and_fwd_flag TEXT,
+            RatecodeID TEXT,
+            PULocationID TEXT,
+            DOLocationID TEXT,
+            passenger_count INTEGER,
+            trip_distance DOUBLE PRECISION,
+            fare_amount DOUBLE PRECISION,
+            extra DOUBLE PRECISION,
+            mta_tax DOUBLE PRECISION,
+            tip_amount DOUBLE PRECISION,
+            tolls_amount DOUBLE PRECISION,
+            ehail_fee DOUBLE PRECISION,
+            improvement_surcharge DOUBLE PRECISION,
+            total_amount DOUBLE PRECISION,
+            payment_type INTEGER,
+            trip_type TEXT,
+            congestion_surcharge DOUBLE PRECISION
+          );
+
+      - id: load_staging_green
+        type: io.kestra.plugin.jdbc.postgresql.CopyIn
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        table: "{{render(vars.staging_table)}}"
+        from:  "{{outputs.extract.outputFiles[inputs.taxi ~ '_tripdata_' ~ (trigger.date | date('yyyy-MM')) ~ '.csv']}}"
+        header: true
+        delimiter: ","
+        nullString: ""
+
+      - id: merge_green
+        type: io.kestra.plugin.jdbc.postgresql.Query
+        url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+        username: root
+        password: root
+        sql: |
+          INSERT INTO green_tripdata (
+            unique_row_id, filename, VendorID, lpep_pickup_datetime, lpep_dropoff_datetime,
+            store_and_fwd_flag, RatecodeID, PULocationID, DOLocationID, passenger_count,
+            trip_distance, fare_amount, extra, mta_tax, tip_amount, tolls_amount, ehail_fee,
+            improvement_surcharge, total_amount, payment_type, trip_type, congestion_surcharge
+          )
+          SELECT
+            md5(
+              COALESCE(VendorID, '') || 
+              COALESCE(lpep_pickup_datetime::TEXT, '') || 
+              COALESCE(lpep_dropoff_datetime::TEXT, '') || 
+              COALESCE(PULocationID, '') || 
+              COALESCE(DOLocationID, '')
+            ) AS unique_row_id,
+            '{{render(vars.file)}}' AS filename,
+            VendorID,
+            lpep_pickup_datetime,
+            lpep_dropoff_datetime,
+            store_and_fwd_flag,
+            RatecodeID,
+            PULocationID,
+            DOLocationID,
+            passenger_count,
+            trip_distance,
+            fare_amount,
+            extra,
+            mta_tax,
+            tip_amount,
+            tolls_amount,
+            ehail_fee,
+            improvement_surcharge,
+            total_amount,
+            payment_type,
+            trip_type,
+            congestion_surcharge
+          FROM {{render(vars.staging_table)}}
+          ON CONFLICT (unique_row_id) DO NOTHING;
+
+  - id: count_staging_rows
+    type: io.kestra.plugin.jdbc.postgresql.Query
+    url: jdbc:postgresql://pgdatabase:5432/ny_taxi
+    username: root
+    password: root
+    fetch: true  
+    sql: |
+      SELECT COUNT(*) as row_count FROM {{render(vars.staging_table)}}
+    store: true 
+
+  - id: log_row_count
+    type: io.kestra.plugin.core.log.Log
+
+    message: |
+      📊 Загружено {{ outputs.count_staging_rows.rows[0].row_count }} строк
+      Таблица: {{render(vars.staging_table)}}
+      Такси: {{ inputs.taxi }}
+
+  - id: collect_stats
+    type: io.kestra.plugin.scripts.shell.Commands
+    inputFiles:
+      data_file: "{{outputs.extract.outputFiles[inputs.taxi ~ '_tripdata_' ~ (trigger.date | date('yyyy-MM')) ~ '.csv']}}"
+    taskRunner:
+      type: io.kestra.plugin.core.runner.Process
+    commands:
+      - echo $(wc -l < data_file)
+
+  - id: purge_files
+    type: io.kestra.plugin.core.storage.PurgeCurrentExecutionFiles
+    description: Очистка временных файлов после обработки
+
+triggers:
+  - id: green_schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 9 1 * *"
+    inputs:
+      taxi: green
+
+  - id: yellow_schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 10 1 * *"
+    inputs:
+      taxi: yellow

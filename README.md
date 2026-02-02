@@ -74,3 +74,28 @@ limit 1
 
 ## Question 7
 **terraform init, terraform apply -auto-approve, terraform destroy**
+
+
+# Module 2 Homework: Workflow & Orchestration
+The script for the task is on the way 
+rm-homework-data-engineering-zoomcamp\2_Workflow_Orchectration\homework_kestra_etl_taxi.yaml"
+
+## Question 1
+
+**128.3 MiB**
+
+## Question 2
+**green_tripdata_2020-04.csv**
+
+## Question 3
+**24,648,499**
+
+## Question 4
+**1,734,051**
+
+## Question 5
+**1,925,152**
+
+
+## Question 6
+**Add a timezone property set to America/New_York in the Schedule trigger configuration**
